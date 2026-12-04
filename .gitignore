@@ -1,0 +1,9 @@
+target/
+test-output/
+*.log
+Files/*
+!Files/.gitkeep
+.env
+*.class
+.idea/
+.vscode/
