@@ -14,7 +14,6 @@ import org.openqa.selenium.firefox.FirefoxDriver;
 import org.openqa.selenium.firefox.FirefoxOptions;
 import org.openqa.selenium.firefox.GeckoDriverService;
 import org.openqa.selenium.remote.RemoteWebDriver;
-import org.openqa.selenium.remote.HttpCommandExecutor;
 import org.openqa.selenium.remote.http.ClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -101,11 +100,11 @@ public final class WebDriverFactory {
                 int connectSeconds=settings.getInt("GridConnectTimeout",30), readSeconds=settings.getInt("GridReadTimeout",120);
                 ClientConfig clientConfig=ClientConfig.defaultConfig().baseUrl(remoteUrl)
                         .connectionTimeout(Duration.ofSeconds(connectSeconds)).readTimeout(Duration.ofSeconds(readSeconds));
-                // The builder auto-augments remote sessions with CDP. Use the W3C command executor directly;
-                // it avoids attempting a node-internal CDP websocket from the client host.
-                driver = new RemoteWebDriver(new HttpCommandExecutor(clientConfig),options);
+                // The builder auto-augments remote sessions with CDP. The direct constructor keeps
+                // this W3C-only path on the client host and honors the configured HTTP timeouts.
+                driver = new RemoteWebDriver(remoteUrl,options,clientConfig);
             }
-            catch (MalformedURLException e) { throw new IllegalArgumentException("Invalid RemoteUrl: " + remote, e); }
+            catch (MalformedURLException e) { throw new IllegalArgumentException("RemoteUrl has an invalid URL format; its value is omitted from the error message"); }
         } else if (mode.equalsIgnoreCase("LOCAL")) {
             switch (key) {
                 case "chrome" -> { var path=driverPath("ChromeDriverPath");

@@ -144,6 +144,19 @@ class RunManagerReaderTest {
         assertTrue(ex.getMessage().contains("Expected 'Yes' or 'No'"));
     }
 
+    @Test void rejectsDuplicateHeadersAndCorruptWorkbooks(@TempDir Path tempDir)throws IOException{
+        Path duplicate=tempDir.resolve("duplicate-header.xlsx");
+        try(Workbook wb=new XSSFWorkbook()){
+            Sheet sheet=wb.createSheet("Regen");Row h=sheet.createRow(0);
+            h.createCell(0).setCellValue("TestScenario");h.createCell(1).setCellValue("TestCase");
+            h.createCell(2).setCellValue("Execute");h.createCell(3).setCellValue("Execute");
+            try(OutputStream out=Files.newOutputStream(duplicate)){wb.write(out);}
+        }
+        assertThrows(RunManagerException.class,()->new RunManagerReader().readAllEntries(duplicate,"Regen"));
+        Path corrupt=tempDir.resolve("corrupt.xlsx");Files.writeString(corrupt,"not an OOXML workbook");
+        assertThrows(RunManagerException.class,()->new RunManagerReader().readAllEntries(corrupt,"Regen"));
+    }
+
     @Test
     void rejectsMissingMandatoryFieldsAndMissingWorksheet(@TempDir Path tempDir) throws IOException {
         Path rmPath = tempDir.resolve("MissingField.xlsx");

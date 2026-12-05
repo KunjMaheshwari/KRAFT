@@ -18,6 +18,35 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CraftDataTableTest {
+    @Test
+    void scenarioWorkbookResolutionRejectsPathsOutsideDataSheetDirectory(@TempDir Path tempDir) {
+        Path dataSheets = tempDir.resolve("DataSheet");
+        assertThrows(DataTableException.class,
+                () -> CraftDataTable.resolveScenarioWorkbookPath(dataSheets, "../secrets.xlsx"));
+        assertThrows(DataTableException.class,
+                () -> CraftDataTable.resolveScenarioWorkbookPath(dataSheets, tempDir.resolve("outside.xls").toString()));
+    }
+
+    @Test void rejectsInvalidIterationAndAllowsExplicitEmptyDataSheet(@TempDir Path dir)throws Exception{
+        Path invalid=dir.resolve("invalid-iteration.xlsx");
+        try(Workbook wb=new XSSFWorkbook()){
+            Sheet data=wb.createSheet("General_Data");Row header=data.createRow(0);header.createCell(0).setCellValue("TC_ID");header.createCell(1).setCellValue("Iteration");
+            Row row=data.createRow(1);row.createCell(0).setCellValue("TC_BAD");row.createCell(1).setCellValue("first");
+            try(OutputStream out=Files.newOutputStream(invalid)){wb.write(out);}
+        }
+        try(CraftDataTable table=new CraftDataTable(invalid)){
+            assertThrows(DataTableException.class,()->table.getGeneralDataRecords("TC_BAD"));
+        }
+        Path empty=dir.resolve("empty.xlsx");
+        try(Workbook wb=new XSSFWorkbook()){
+            Sheet data=wb.createSheet("General_Data");data.createRow(0).createCell(0).setCellValue("TC_ID");
+            try(OutputStream out=Files.newOutputStream(empty)){wb.write(out);}
+        }
+        try(CraftDataTable table=new CraftDataTable(empty)){
+            assertTrue(table.getGeneralDataRecords("TC_NONE").isEmpty());
+        }
+    }
+
 
     private static final Path WORKSPACE_DATASHEET =
             Path.of("DataSheet", "REGNALL.xlsx").toAbsolutePath().normalize();

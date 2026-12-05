@@ -22,29 +22,39 @@ public final class DataSheetLogWriter {
         Objects.requireNonNull(source); Objects.requireNonNull(destination); Objects.requireNonNull(records);
         Path src=source.toAbsolutePath().normalize(), dst=destination.toAbsolutePath().normalize();
         if (src.equals(dst)) throw new DataTableException("Refusing to write execution logs into the source DataSheet workbook");
+        Path staged=null;
         try {
             Files.createDirectories(dst.getParent());
-            Files.copy(src, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            String filename=dst.getFileName().toString();int dot=filename.lastIndexOf('.');
+            String suffix=dot<0?".xlsx":filename.substring(dot);
+            staged=Files.createTempFile(dst.getParent(),".craft-datasheet-log-",suffix);
+            Files.copy(src, staged, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             Workbook wb;
-            try (InputStream in=Files.newInputStream(dst)) { wb=WorkbookFactory.create(in); }
+            try (InputStream in=Files.newInputStream(staged)) { wb=WorkbookFactory.create(in); }
             try (wb) {
                 Sheet sheet=wb.getSheet(CraftDataTable.LOG_SHEET);
-                if (sheet==null) throw new DataTableException("Cannot write DataSheet Log: worksheet 'Log' is missing from '"+dst+"'");
+                if (sheet==null) throw new DataTableException("Cannot write DataSheet Log: worksheet 'Log' is missing from '"+src+"'");
                 Row header=sheet.getRow(0);
-                if(header==null)throw new DataTableException("Cannot write DataSheet Log: header row is missing from '"+dst+"'");
+                if(header==null)throw new DataTableException("Cannot write DataSheet Log: header row is missing from '"+src+"'");
                 Map<String,Integer> cols=new HashMap<>();DataFormatter fmt=new DataFormatter();
-                for(int i=0;i<header.getLastCellNum();i++){var cell=header.getCell(i);if(cell!=null){String name=fmt.formatCellValue(cell);if(!name.isBlank()&&cols.putIfAbsent(name,i)!=null)throw new DataTableException("Cannot write DataSheet Log: duplicate header '"+name+"' at worksheet 'Log', Excel row 1, workbook '"+dst+"'");}}
+                for(int i=0;i<header.getLastCellNum();i++){var cell=header.getCell(i);if(cell!=null){String name=fmt.formatCellValue(cell);if(!name.isBlank()&&cols.putIfAbsent(name,i)!=null)throw new DataTableException("Cannot write DataSheet Log: duplicate header '"+name+"' at worksheet 'Log', Excel row 1, workbook '"+src+"'");}}
                 for(String name:List.of("TestCase_Name","Keyword","Description"))
-                    if(!cols.containsKey(name))throw new DataTableException("Cannot write DataSheet Log: required header '"+name+"' missing in '"+dst+"'");
+                    if(!cols.containsKey(name))throw new DataTableException("Cannot write DataSheet Log: required header '"+name+"' missing in '"+src+"'");
                 int rowIndex=Math.max(sheet.getLastRowNum()+1,1);
                 for(LogRecord record:records){Row row=sheet.createRow(rowIndex++);
                     row.createCell(cols.get("TestCase_Name")).setCellValue(record.testCaseName());
                     row.createCell(cols.get("Keyword")).setCellValue(record.keyword());
                     row.createCell(cols.get("Description")).setCellValue(record.description());
                 }
-                try(OutputStream out=Files.newOutputStream(dst)){wb.write(out);}
+                try(OutputStream out=Files.newOutputStream(staged)){wb.write(out);}
+            }
+            try {
+                Files.move(staged,dst,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(staged,dst,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
             return dst;
         } catch (IOException e) { throw new DataTableException("Failed to persist DataSheet execution Log copy '"+dst+"'",e); }
+        finally { if(staged!=null)try{Files.deleteIfExists(staged);}catch(IOException ignored){} }
     }
 }

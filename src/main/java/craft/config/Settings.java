@@ -43,7 +43,10 @@ public final class Settings {
             "DefaultBrowser", List.of("CRAFT_DEFAULT_BROWSER"),
             "DefaultExecutionMode", List.of("CRAFT_DEFAULT_EXECUTION_MODE"),
             "GridExecution", List.of("CRAFT_GRID_EXECUTION"),
-            "RemoteUrl", List.of("CRAFT_REMOTE_URL"));
+            "RemoteUrl", List.of("CRAFT_REMOTE_URL"),
+            "ApplicationUrl", List.of("CRAFT_APPLICATION_URL"),
+            "ExecutionEnvironment", List.of("CRAFT_EXECUTION_ENVIRONMENT"),
+            "ArtifactRetentionDays", List.of("CRAFT_ARTIFACT_RETENTION_DAYS"));
     private static final Set<String> SENSITIVE_KEYS;
 
     static {
@@ -181,7 +184,7 @@ public final class Settings {
             for (String envVar : envCandidates) {
                 String envVal = envLookup.apply(envVar);
                 if (envVal != null && !envVal.trim().isEmpty()) {
-                    log.debug("Resolved sensitive property '{}' from environment variable '{}'", key, envVar);
+                    log.debug("Resolved property '{}' from environment variable '{}'", key, envVar);
                     return Optional.of(envVal.trim());
                 }
             }
@@ -311,6 +314,7 @@ public final class Settings {
             if(retries.isPresent()&&retries.getAsInt()>10)errors.add("Property 'RetryAttempts' must be 10 or less to prevent unbounded reruns (found "+retries.getAsInt()+")");
         } catch(ConfigurationException e){errors.add(e.getMessage());}
         validateOptionalNonNegativeInt("LogLevel", errors);
+        validateOptionalNonNegativeInt("ArtifactRetentionDays", errors);
 
         // Conditional Proxy validation (only when ProxyRequired=True)
         Optional<Boolean> proxyRequired = validateOptionalBoolean("ProxyRequired", errors);

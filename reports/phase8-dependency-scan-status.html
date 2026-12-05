@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Phase 8 dependency scan status</title></head>
+<body>
+<h1>OWASP Dependency-Check status: INCOMPLETE</h1>
+<p>No complete vulnerability analysis or OWASP report was generated for Phase 8.</p>
+<ul>
+  <li>No NVD_API_KEY or OWASP_NVD_API_KEY was configured in the environment.</li>
+  <li>A direct NVD API connection timed out after 10 seconds without a response.</li>
+  <li>The Phase 7 unkeyed attempt stopped at 100,000 of approximately 438,800 records before analysis.</li>
+</ul>
+<p>After injecting NVD_API_KEY through an authorized secret manager, run
+<code>mvn --batch-mode org.owasp:dependency-check-maven:13.0.0:check</code>
+in an environment that can reach NVD. Preserve the generated HTML and JSON output.</p>
+<p>This is a run-status record, not a scan report. Findings are unknown.</p>
+</body></html>

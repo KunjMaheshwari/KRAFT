@@ -19,10 +19,40 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExecutionHardeningTest {
+    @Test void emptyIterationSelectionFailsWithoutLeavingAnEmptyRunDirectory(@TempDir Path root)throws Exception{
+        Settings settings=settings(root,"");var base=test("EMPTY_CASE",1);
+        var input=new ResolvedTestCaseData(base.runManagerEntry(),base.dataSheetPath(),List.of(),List.of("pass"),List.of());
+        Path reports=root.resolve(settings.reporting().testNgReportPath());
+        assertThrows(RunManagerException.class,()->new FrameworkExecutionEngine(root,settings,
+                (t,d,a,id,dir)->{fail("attempt runner must not execute without data rows");return null;}).execute(List.of(input)));
+        assertFalse(Files.exists(reports));
+    }
+
+    @Test void unexpectedAttemptFailuresRedactSensitiveTestDataFromReports(@TempDir Path root)throws Exception{
+        String secret="fixture-password-should-not-escape";
+        Settings settings=settings(root,"ExcelReport=True\nRetryAttempts=0\n");
+        var base=test("REDACTION_CASE",1);
+        var record=new GeneralDataRecord(2,"REDACTION_CASE","1",OptionalInt.of(1),"1",OptionalInt.of(1),
+                Map.of("Password",secret,"URL","file:///demo.html"));
+        var input=new ResolvedTestCaseData(base.runManagerEntry(),base.dataSheetPath(),List.of(record),List.of("fails"),List.of());
+        AttemptRunner runner=(t,d,a,id,dir)->{throw new IllegalStateException("unexpected connector failure involving "+d.values().get("Password"));};
+
+        var summary=new FrameworkExecutionEngine(root,settings,runner).execute(List.of(input));
+        assertEquals(1,summary.failed());
+        String html=Files.readString(summary.reportDirectory().resolve("craft-report.html"));
+        assertFalse(html.contains(secret));assertTrue(html.contains("[REDACTED]"));
+        try(var wb=org.apache.poi.ss.usermodel.WorkbookFactory.create(summary.reportDirectory().resolve("craft-report.xlsx").toFile())){
+            var formatter=new org.apache.poi.ss.usermodel.DataFormatter();
+            for(var sheet:wb)for(var row:sheet)for(var cell:row)
+                assertFalse(formatter.formatCellValue(cell).contains(secret),"secret appeared in report workbook");
+        }
+    }
+
     @Test void reportsKeepRunManagerInstanceAndDataSubIterationScopedToTheirRow(@TempDir Path root)throws Exception{
         Settings settings=settings(root,"ExcelReport=True\n");
         var base=test("AUDIT_CASE",7);
@@ -68,6 +98,24 @@ class ExecutionHardeningTest {
         assertTrue(Thread.getAllStackTraces().keySet().stream().noneMatch(t->t.isAlive()&&t.getName().startsWith("craft-worker-")),"worker pool should be shut down");
         var next=new FrameworkExecutionEngine(root,settings,runner).execute(List.of(test("TC_A",1)));
         assertNotEquals(summary.executionId(),next.executionId());assertNotEquals(summary.reportDirectory(),next.reportDirectory());
+    }
+
+    @Test void interruptionCancelsParallelWorkersAndRequestsActiveResourceCleanup(@TempDir Path root)throws Exception{
+        Settings settings=settings(root,"ParallelExecution=True\nNumberOfThreads=2\nRetryAttempts=0\n");
+        CountDownLatch enteredRunner=new CountDownLatch(1);AtomicInteger cancellations=new AtomicInteger();AtomicReference<Throwable> result=new AtomicReference<>();
+        AttemptRunner runner=new AttemptRunner(){
+            @Override public FrameworkExecutionEngine.AttemptResult run(ResolvedTestCaseData test,GeneralDataRecord data,int attempt,String id,Path dir){
+                enteredRunner.countDown();
+                try{new CountDownLatch(1).await();throw new AssertionError("worker should be interrupted");}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new RuntimeException("worker interrupted",e);}
+            }
+            @Override public void cancelActive(){cancellations.incrementAndGet();}
+        };
+        Thread caller=new Thread(()->{try{new FrameworkExecutionEngine(root,settings,runner).execute(List.of(test("INTERRUPT",1)));}
+            catch(Throwable e){result.set(e);}},"craft-interruption-test");
+        caller.start();assertTrue(enteredRunner.await(5,TimeUnit.SECONDS));caller.interrupt();caller.join(5000);
+        assertFalse(caller.isAlive(),"execution caller must terminate after interruption");
+        assertInstanceOf(IllegalStateException.class,result.get());assertTrue(cancellations.get()>0);
     }
 
     @Test void retriesAreBoundedAndRetainEveryAttempt(@TempDir Path root)throws Exception{

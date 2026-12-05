@@ -99,23 +99,42 @@ public final class CraftDataTable implements AutoCloseable {
         if (scenarioName == null || scenarioName.isBlank()) {
             throw new DataTableException("TestScenario name must not be blank when resolving DataSheet workbook");
         }
+        Path directory = dataSheetDirectory.toAbsolutePath().normalize();
         if (scenarioName.endsWith(".xlsx") || scenarioName.endsWith(".xls")) {
-            Path direct = dataSheetDirectory.resolve(scenarioName).toAbsolutePath().normalize();
+            Path direct = directory.resolve(scenarioName).normalize();
+            requireInsideDataSheetDirectory(directory, direct, scenarioName);
             if (Files.isRegularFile(direct)) {
                 return direct;
             }
             throw new DataTableException("Scenario workbook not found: " + direct);
         }
-        Path xlsx = dataSheetDirectory.resolve(scenarioName + ".xlsx").toAbsolutePath().normalize();
+        Path xlsx = directory.resolve(scenarioName + ".xlsx").normalize();
+        requireInsideDataSheetDirectory(directory, xlsx, scenarioName);
         if (Files.isRegularFile(xlsx)) {
             return xlsx;
         }
-        Path xls = dataSheetDirectory.resolve(scenarioName + ".xls").toAbsolutePath().normalize();
+        Path xls = directory.resolve(scenarioName + ".xls").normalize();
+        requireInsideDataSheetDirectory(directory, xls, scenarioName);
         if (Files.isRegularFile(xls)) {
             return xls;
         }
         throw new DataTableException("Scenario workbook not found for scenario '" + scenarioName
                 + "' (checked '" + xlsx + "' and '" + xls + "')");
+    }
+
+    private static void requireInsideDataSheetDirectory(Path directory, Path candidate, String scenarioName) {
+        if (!candidate.startsWith(directory) || candidate.equals(directory)) {
+            throw new DataTableException("TestScenario '" + scenarioName + "' must resolve to a workbook inside the DataSheet directory");
+        }
+        if (Files.exists(candidate)) {
+            try {
+                if (!candidate.toRealPath().startsWith(directory.toRealPath())) {
+                    throw new DataTableException("TestScenario '" + scenarioName + "' must resolve to a workbook inside the DataSheet directory");
+                }
+            } catch (IOException e) {
+                throw new DataTableException("Cannot safely resolve scenario workbook for TestScenario '" + scenarioName + "'",e);
+            }
+        }
     }
 
     private static Map<String, SheetTable> loadWorkbookSnapshot(Path path) {

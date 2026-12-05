@@ -175,7 +175,10 @@ class SettingsTest {
         props.setProperty("GridExecution","False");
         Map<String,String> env=Map.of("CRAFT_HEADLESS","true","CRAFT_DEFAULT_BROWSER","Firefox",
                 "CRAFT_DEFAULT_EXECUTION_MODE","GRID","CRAFT_GRID_EXECUTION","true",
-                "CRAFT_REMOTE_URL","http://grid.example:4444");
+                "CRAFT_REMOTE_URL","http://grid.example:4444",
+                "CRAFT_APPLICATION_URL","https://qa.example.invalid",
+                "CRAFT_EXECUTION_ENVIRONMENT","QA",
+                "CRAFT_ARTIFACT_RETENTION_DAYS","30");
         Settings settings=Settings.fromProperties(props,env::get);
         settings.validate();
         assertTrue(settings.browser().headless());
@@ -183,6 +186,18 @@ class SettingsTest {
         assertEquals("GRID",settings.execution().defaultExecutionMode());
         assertTrue(settings.remoteGrid().gridExecution());
         assertEquals("http://grid.example:4444",settings.remoteGrid().remoteUrl().orElseThrow());
+        assertEquals("https://qa.example.invalid",settings.getString("ApplicationUrl", ""));
+        assertEquals("QA",settings.execution().executionEnvironment().orElseThrow());
+        assertEquals(30,settings.getInt("ArtifactRetentionDays",0));
+    }
+
+    @Test void rejectsNegativeArtifactRetention(@TempDir Path tempDir) throws IOException {
+        Path file=tempDir.resolve("Global Settings.properties");
+        Properties properties=minimalValidProperties();
+        properties.setProperty("ArtifactRetentionDays","-1");
+        try(var out=Files.newOutputStream(file)){properties.store(out,"test");}
+        ConfigurationException error=assertThrows(ConfigurationException.class,()->Settings.loadAndValidateFromRoot(tempDir));
+        assertTrue(error.validationErrors().stream().anyMatch(message->message.contains("ArtifactRetentionDays")));
     }
 
     @Test

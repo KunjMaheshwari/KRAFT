@@ -95,7 +95,8 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
 
     private void retrieveRemoteDownloads(HasDownloads downloads, Path directory) throws java.io.IOException {
         Files.createDirectories(directory);
-        for (String name : downloads.getDownloadableFiles()) {
+        for (HasDownloads.DownloadedFile remoteFile : downloads.getDownloadedFiles()) {
+            String name=remoteFile.getName();
             String baseName=Path.of(name).getFileName().toString();
             if (!name.equals(baseName) || !baseName.equals(safe(baseName)))
                 throw new java.io.IOException("Unsafe remote download filename returned by Grid");

@@ -83,7 +83,7 @@ class RemoteGridIntegrationTest {
 
     private static String awaitDownload(HasDownloads downloads,String expected,Duration timeout)throws Exception{
         long deadline=System.nanoTime()+timeout.toNanos();
-        do{List<String> files=downloads.getDownloadableFiles();if(files.contains(expected))return expected;Thread.sleep(250);}
+        do{List<String> files=downloads.getDownloadedFiles().stream().map(HasDownloads.DownloadedFile::getName).toList();if(files.contains(expected))return expected;Thread.sleep(250);}
         while(System.nanoTime()<deadline);
         throw new AssertionError("Grid did not expose managed download '"+expected+"' before timeout");
     }

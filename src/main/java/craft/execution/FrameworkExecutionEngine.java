@@ -48,13 +48,16 @@ public final class FrameworkExecutionEngine {
     }
 
     public Summary execute(List<ResolvedTestCaseData> tests){
-        settings.validate();Objects.requireNonNull(tests,"tests");Instant started=Instant.now();String id=executionId(started);
-        Path reportDir=projectRoot.resolve(settings.reporting().testNgReportPath()).resolve(id);
-        try{Files.createDirectories(reportDir);}catch(IOException e){throw new IllegalStateException("Cannot create execution report directory '"+reportDir+"'",e);}
+        settings.validate();Objects.requireNonNull(tests,"tests");
+        Path reportRoot=projectRoot.resolve(settings.reporting().testNgReportPath()).normalize();
+        ArtifactRetentionCleaner.removeExpiredCompletedRuns(reportRoot,settings.getInt("ArtifactRetentionDays",0),Instant.now());
+        Instant started=Instant.now();String id=executionId(started);
+        Path reportDir=reportRoot.resolve(id);
         List<WorkItem> work=new ArrayList<>();
         for(var test:tests){List<GeneralDataRecord> selected=selectIterations(test);
             if(selected.isEmpty())throw new RunManagerException("IterationMode selected no General_Data rows for TestCase '"+test.runManagerEntry().testCase()+"' at Run Manager Excel row "+test.runManagerEntry().sourceRowNumber());
             for(var data:selected)work.add(new WorkItem(test,data));}
+        try{Files.createDirectories(reportDir);}catch(IOException e){throw new IllegalStateException("Cannot create execution report directory '"+reportDir+"'",e);}
         List<IterationResult> iterations=executeWork(work,id,reportDir);
         List<Step> steps=iterations.stream().flatMap(i->i.attempts().stream()).flatMap(a->a.steps().stream()).toList();
         int passed=(int)iterations.stream().filter(i->i.status().equals("PASS")).count();
@@ -64,8 +67,8 @@ public final class FrameworkExecutionEngine {
         Summary summary=new Summary(id,tests.size(),work.size(),passed,failed,skipped,started,ended,Duration.between(started,ended),
                 List.copyOf(iterations),steps,reportDir);
         writeReports(summary);
-        writeRunArtifacts(summary);
         this.integrations.publishEnabled(settings,summary);
+        writeRunArtifacts(summary);
         log.info("Execution {} complete: selected scenarios={}, iterations={}, passed={}, failed={}, skipped={}, duration={}ms; report={}",
                 id,summary.scenarios(),summary.iterations(),passed,failed,skipped,summary.duration().toMillis(),reportDir);
         return summary;
@@ -102,9 +105,10 @@ public final class FrameworkExecutionEngine {
             AttemptResult result;
             try{result=attemptRunner.run(item.test(),item.data(),number,id,reportDir);}
             catch(RuntimeException|AssertionError error){Instant now=Instant.now();var entry=item.test().runManagerEntry();
+                String message=redact(safeMessage(error),item.data());
                 Step step=new Step(id,entry.testScenario(),entry.testCase(),"__attempt__","FAIL",now,now,number,
                         entry.browser().orElse(settings.browser().defaultBrowser()),entry.executionMode().orElse(settings.execution().defaultExecutionMode()),
-                        Thread.currentThread().getName(),error.getMessage()==null?error.getClass().getSimpleName():error.getMessage(),stack(error),"");
+                        Thread.currentThread().getName(),message,redactedStack(error,item.data()),"");
                 result=new AttemptResult(number,false,now,now,step.browser(),step.executionMode(),step.worker(),"",List.of(step));}
             attempts.add(result);
             if(result.passed())break;
@@ -126,18 +130,19 @@ public final class FrameworkExecutionEngine {
             Path dest=reportDir.resolve("datasheets").resolve(safe(result.scenario())).resolve(safe(result.testCase())+"-row"+result.runManagerRow()+"-data-row"+item.data().sourceRowNumber()+"-iteration"+safe(result.iteration())+suffix);
             new DataSheetLogWriter().writeCopy(item.test().dataSheetPath(),dest,rows);
             return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.testInstance(),result.iteration(),result.subIteration(),result.status(),result.startedAt(),result.endedAt(),result.attemptCount(),result.attempts(),reportDir.relativize(dest).toString().replace('\\','/'));
-        }catch(RuntimeException e){log.error("DataSheet Log persistence failed for '{}' at Run Manager row {}",result.testCase(),result.runManagerRow(),e);
+        }catch(RuntimeException e){String message=redact(safeMessage(e),item.data());String trace=redactedStack(e,item.data());
+            log.error("DataSheet Log persistence failed for '{}' at Run Manager row {}: {}",result.testCase(),result.runManagerRow(),message);
             List<AttemptResult> updated=new ArrayList<>(result.attempts());AttemptResult last=updated.remove(updated.size()-1);Instant now=Instant.now();
-            Step failure=new Step(id,result.scenario(),result.testCase(),"__datasheet_log__","FAIL",now,now,last.number(),last.browser(),last.executionMode(),last.worker(),e.getMessage()==null?e.getClass().getSimpleName():e.getMessage(),stack(e),"");
+            Step failure=new Step(id,result.scenario(),result.testCase(),"__datasheet_log__","FAIL",now,now,last.number(),last.browser(),last.executionMode(),last.worker(),message,trace,"");
             List<Step> steps=new ArrayList<>(last.steps());steps.add(failure);updated.add(new AttemptResult(last.number(),false,last.startedAt(),now,last.browser(),last.executionMode(),last.worker(),last.sessionId(),steps));
             return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.testInstance(),result.iteration(),result.subIteration(),"FAIL",result.startedAt(),now,result.attemptCount(),updated,"");}
     }
 
     private IterationResult infrastructureFailure(WorkItem item,String id,Throwable cause){
-        Instant now=Instant.now();String message=cause==null?"Worker failed":String.valueOf(cause.getMessage());
+        Instant now=Instant.now();String message=cause==null?"Worker failed":redact(safeMessage(cause),item.data());
         Step step=new Step(id,item.test().runManagerEntry().testScenario(),item.test().runManagerEntry().testCase(),"__worker__","FAIL",now,now,1,
                 item.test().runManagerEntry().browser().orElse(settings.browser().defaultBrowser()),item.test().runManagerEntry().executionMode().orElse(settings.execution().defaultExecutionMode()),
-                Thread.currentThread().getName(),message,cause==null?"":stack(cause),"");
+                Thread.currentThread().getName(),message,cause==null?"":redactedStack(cause,item.data()),"");
         AttemptResult attempt=new AttemptResult(1,false,now,now,step.browser(),step.executionMode(),step.worker(),"",List.of(step));
         return new IterationResult(item.test().runManagerEntry().testScenario(),item.test().runManagerEntry().testCase(),item.test().runManagerEntry().sourceRowNumber(),
                 item.test().runManagerEntry().testInstance().orElse(""),item.data().rawIteration(),item.data().rawSubIteration(),"FAIL",now,now,1,List.of(attempt),"");
@@ -204,7 +209,14 @@ public final class FrameworkExecutionEngine {
 
     private static void writeRow(org.apache.poi.ss.usermodel.Sheet sheet,int index,String[] values){var row=sheet.createRow(index);for(int c=0;c<values.length;c++)row.createCell(c).setCellValue(values[c]);}
     private static String executionId(Instant at){return DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss.SSS'Z'").withZone(ZoneOffset.UTC).format(at)+"-"+UUID.randomUUID();}
-    private static String stack(Throwable t){var w=new java.io.StringWriter();t.printStackTrace(new java.io.PrintWriter(w));return w.toString();}
+    private String redactedStack(Throwable error,GeneralDataRecord data){var w=new java.io.StringWriter();error.printStackTrace(new java.io.PrintWriter(w));return redact(w.toString(),data);}
+    private String redact(String text,GeneralDataRecord data){String safe=text;
+        for(var entry:data.values().entrySet())if(Settings.isSensitiveKey(entry.getKey())&&entry.getValue()!=null&&!entry.getValue().isBlank())safe=safe.replace(entry.getValue(),"[REDACTED]");
+        var auth=settings.authentication();
+        for(var value:List.of(auth.username().orElse(""),auth.password().orElse(""),auth.domain().orElse(""),settings.alm().almUserId().orElse(""),settings.alm().almUserPassword().orElse("")))if(!value.isBlank())safe=safe.replace(value,"[REDACTED]");
+        return safe;
+    }
+    private static String safeMessage(Throwable error){return error.getMessage()==null?error.getClass().getSimpleName():error.getMessage();}
     private static String safe(String s){return s.replaceAll("[^A-Za-z0-9._-]","_");}
     private static String escape(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;");}
 

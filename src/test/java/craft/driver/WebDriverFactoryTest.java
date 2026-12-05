@@ -12,6 +12,22 @@ import java.util.Properties;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WebDriverFactoryTest {
+    @Test void remoteUrlTokensAreRejectedWithoutEchoingTheirValue(@TempDir Path temp) {
+        Properties properties=new Properties();
+        properties.setProperty("ProjectName","test");properties.setProperty("DefaultDatasheet","General_Data");
+        properties.setProperty("Approach","KeywordDriven");properties.setProperty("DefaultBrowser","Chrome");
+        properties.setProperty("DefaultExecutionMode","GRID");properties.setProperty("ObjectSyncTimeout","10");
+        properties.setProperty("PageLoadTimeout","5");properties.setProperty("RunConfiguration","test");
+        properties.setProperty("GridExecution","True");properties.setProperty("RemoteUrl","http://localhost:4444/wd/hub?token=topsecret");
+        Settings settings=Settings.fromProperties(properties);settings.validate();
+        RunManagerEntry entry=RunManagerEntry.builder().sourceRowNumber(2).testScenario("Demo").testCase("Case")
+                .execute(true,"Yes").executionMode("GRID").build();
+
+        IllegalArgumentException failure=assertThrows(IllegalArgumentException.class,
+                ()->new WebDriverFactory(settings).create(entry,temp.resolve("downloads")));
+        assertFalse(failure.getMessage().contains("topsecret"));
+    }
+
     @Test void respectsGridModeOverridesAndFailsClearlyWhenGridIsUnavailable(@TempDir Path temp) {
         Properties properties=new Properties();
         properties.setProperty("ProjectName","test");properties.setProperty("DefaultDatasheet","General_Data");

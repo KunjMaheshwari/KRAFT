@@ -14,6 +14,20 @@ import java.util.concurrent.Executors;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DataSheetLogWriterTest {
+    @Test void failedWriteLeavesNeitherPartialWorkbookNorStagingFile(@TempDir Path dir)throws Exception{
+        Path source=dir.resolve("invalid.xlsx");
+        try(var wb=new XSSFWorkbook()){
+            wb.createSheet("General_Data");
+            try(var out=Files.newOutputStream(source)){wb.write(out);}
+        }
+        Path destination=dir.resolve("run/copy.xlsx");
+        assertThrows(DataTableException.class,()->new DataSheetLogWriter().writeCopy(source,destination,List.of()));
+        assertFalse(Files.exists(destination));
+        try(var files=Files.list(destination.getParent())){
+            assertTrue(files.noneMatch(p->p.getFileName().toString().startsWith(".craft-datasheet-log-")));
+        }
+    }
+
     @Test void concurrentWritersPersistToIndependentCopiesAndKeepReferenceWorkbookIntact(@TempDir Path dir)throws Exception{
         Path source=dir.resolve("REGNALL.xlsx");
         try(var wb=new XSSFWorkbook()){

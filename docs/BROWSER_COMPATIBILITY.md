@@ -1,23 +1,20 @@
 # Browser compatibility matrix
 
-This matrix separates protocol/API compatibility from tests actually executed in this workspace. A current Selenium Grid image containing a browser does not make that browser locally tested.
+The Java client uses Selenium 4.54.0, with only the modules required by supported W3C WebDriver paths. The Docker Grid services also use Selenium 4.54.0 images. The `selenium-java` aggregate and DevTools modules are not on the classpath.
 
-| Client / browser | W3C WebDriver status | CDP status | Local test | Docker Grid test |
-| --- | --- | --- | --- | --- |
-| Selenium Java 4.27 / Chrome 158 | Local WebDriver E2E passed; the version-mismatch message is from Selenium's optional CDP discovery | Not supported by the 4.27 bundled bindings; no CDP calls exist in KRAFT | **Verified** with installed Chrome 158.0.8127.108 | Pending final Phase 6 test run |
-| Selenium Java 4.27 / Firefox | W3C WebDriver path implemented | CDP is not used | Not installed on the host | Pending final Phase 6 test run |
-| Selenium Java 4.27 / Edge | W3C WebDriver path implemented | CDP is not used | Not installed on the host | Optional `edge` Compose profile; pending final Phase 6 test run |
-| Selenium Java 4.54 / Chrome 158 | Selenium 4.54 release aligns with current Chrome 158 generation | Java artifact `selenium-devtools-v158` is available in Selenium 4.54 | Not installed/tested as the KRAFT Java client | Compose server/node image 4.54.0-20261124; Java client remains 4.27 |
+| Browser | Local host test | Remote Grid test | Observed version | Status |
+|---|---|---|---|---|
+| Chrome | Local Chrome E2E passed | Session, screenshot, close, two concurrent sessions and managed download passed | Host/Grid Chrome 158.0.8127.108 / 158.0 | **VERIFIED** for tested flows |
+| Firefox | No host binary installed | Session, screenshot and close passed | Grid Firefox 160.0 | **VERIFIED** for tested remote flows |
+| Edge | No host binary installed | Optional image could not be pulled on this ARM64 host: no `linux/arm64/v8` manifest | Not available | **BLOCKED** on this host architecture |
 
-## Upgrade decision
+## CDP warning
 
-KRAFT uses W3C WebDriver operations, Selenium's screenshot interface, and `HasDownloads`; it has no CDP/DevTools calls. Chrome 158 works in local E2E with Selenium Java 4.27, so a Java-client upgrade is not required for the current feature set. The CDP warning is relevant only if a future keyword adds DevTools-specific behavior. Selenium 4.27 advertises Chrome CDP v131/v128/v127; Selenium 4.54 includes v158 bindings. Do not add a v158 artifact at version 4.27 or mix DevTools module versions. If CDP becomes a requirement, upgrade `selenium-java` and all Selenium modules together to a release whose matching DevTools module supports the target browser, then rerun the complete suite.
+The local Chrome E2E emits `Unable to find CDP implementation matching 158`. This is Selenium's optional DevTools discovery; the KRAFT browser path calls W3C WebDriver APIs and Selenium's screenshot API, not CDP. The local E2E and remote Chrome Grid tests pass, so this warning does not affect the tested feature set. DevTools behavior is not supported or verified, and no DevTools dependency has been added. If a future business component needs CDP, add a matching module in lockstep with the Selenium client and test it against the target browser.
 
-Selenium Java 4.27 was retained to avoid an unneeded API/dependency change while the actual capability tested is W3C WebDriver. Docker Grid 4.54 speaks the W3C WebDriver protocol; a real Grid test is required to prove the client/server combination before claiming remote compatibility.
+## Verification details
 
-## Source notes
-
-- Selenium 4.27 release announcement documents CDP v131/v128/v127: https://www.selenium.dev/blog/2024/selenium-4-27-released/
-- Selenium 4.54 release announcement lists Docker browser images around Chrome 158, Edge 158, and Firefox 160: https://www.selenium.dev/blog/2026/selenium-4-54-released/
-- Selenium 4.54 DevTools v158 Java artifact: https://central.sonatype.com/artifact/org.seleniumhq.selenium/selenium-devtools-v158
-- The docker-selenium upstream publishes browser image releases and architecture support: https://github.com/SeleniumHQ/docker-selenium/releases
+- Selenium Java 4.54.0 was released on 2026-11-23; its release generation matches the Grid images used here. [Selenium 4.54 release](https://www.selenium.dev/blog/2026/selenium-4-54-released/)
+- The verified Grid image tag is `4.54.0-20261124`; Grid status reported Chrome 158.0 and Firefox 160.0 on Linux aarch64 nodes.
+- The Java client deliberately excludes Selenium DevTools modules. Selenium's matching v158 artifact exists, but it is unnecessary for current W3C-only functionality.
+- Edge startup was attempted using the optional Compose profile and failed at image pull because no ARM64 image manifest is published for that tag. Edge is not marked tested.

@@ -1,0 +1,24 @@
+{
+  "reportType": "dependency-scan-execution-status",
+  "scanner": "OWASP Dependency-Check Maven 13.0.0",
+  "status": "INCOMPLETE",
+  "scanPerformed": false,
+  "vulnerabilityFindings": null,
+  "reason": [
+    "NVD_API_KEY and OWASP_NVD_API_KEY are not configured in this environment.",
+    "Direct HTTPS request to services.nvd.nist.gov timed out after 10 seconds without a response."
+  ],
+  "priorAttempt": {
+    "scannerVersion": "12.1.0",
+    "recordsDownloaded": 100000,
+    "estimatedRecords": 438800,
+    "elapsedMinutesAtStop": 8,
+    "analysisCompleted": false,
+    "validReportGenerated": false
+  },
+  "nextAction": "Inject NVD_API_KEY through the authorized secret manager and run mvn --batch-mode org.owasp:dependency-check-maven:13.0.0:check where NVD is reachable.",
+  "reportsExpected": [
+    "target/dependency-check/dependency-check-report.html",
+    "target/dependency-check/dependency-check-report.json"
+  ]
+}
