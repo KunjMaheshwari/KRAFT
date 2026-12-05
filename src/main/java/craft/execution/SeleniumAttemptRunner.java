@@ -8,13 +8,13 @@ import craft.execution.model.ResolvedTestCaseData;
 import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.HasDownloads;
 import org.openqa.selenium.remote.RemoteWebDriver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -23,15 +23,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /** Browser-backed attempt implementation. Session, test context and artifacts are task-local. */
 public final class SeleniumAttemptRunner implements AttemptRunner {
     private static final Logger log=LoggerFactory.getLogger(SeleniumAttemptRunner.class);
-    private final Path projectRoot;
     private final Settings settings;
     private final WebDriverFactory drivers;
+    private final ConcurrentMap<Thread,WebDriver> activeDrivers = new ConcurrentHashMap<>();
     public SeleniumAttemptRunner(Path projectRoot, Settings settings) {
-        this.projectRoot=projectRoot.toAbsolutePath().normalize(); this.settings=Objects.requireNonNull(settings);
+        Objects.requireNonNull(projectRoot,"projectRoot"); this.settings=Objects.requireNonNull(settings);
         this.drivers=new WebDriverFactory(settings);
     }
 
@@ -39,7 +41,7 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
             int attempt, String executionId, Path artifactDirectory) {
         Instant started=Instant.now(); String testCase=test.runManagerEntry().testCase();
         String browser=test.runManagerEntry().browser().orElse(settings.browser().defaultBrowser());
-        String mode=test.runManagerEntry().executionMode().orElse(settings.execution().defaultExecutionMode());
+        String mode=drivers.isGridExecution(test.runManagerEntry())?"GRID":test.runManagerEntry().executionMode().orElse(settings.execution().defaultExecutionMode());
         String worker=Thread.currentThread().getName(); String session="";
         var steps=new ArrayList<FrameworkExecutionEngine.Step>();
         Path shotDir=artifactDirectory.resolve("screenshots").resolve(safe(testCase)+"-row"+test.runManagerEntry().sourceRowNumber())
@@ -49,6 +51,7 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
             Path download=artifactDirectory.resolve("downloads").resolve(safe(testCase)+"-row"+test.runManagerEntry().sourceRowNumber())
                     .resolve("data-row-"+data.sourceRowNumber()+"-iteration-"+safe(data.rawIteration())).resolve("attempt-"+attempt);
             raw=drivers.create(test.runManagerEntry(),download);
+            activeDrivers.put(Thread.currentThread(), raw);
             if(raw instanceof RemoteWebDriver remote && remote.getSessionId()!=null)session=remote.getSessionId().toString();
             try(CraftDriver craftDriver=new CraftDriver(raw,settings.execution().objectSyncTimeout())) {
                 KeywordExecutor executor=new KeywordExecutor(craftDriver.get(),settings);
@@ -62,7 +65,7 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
                         status="FAIL";message=redact(safeMessage(error),data.values());trace=redactedTrace(error,data.values());
                         screenshot=capture(craftDriver.get(),testCase,data,keyword,true,shotDir,artifactDirectory);
                         log.error("Test case '{}' (Run Manager row {}) keyword '{}' failed: {}",testCase,
-                                test.runManagerEntry().sourceRowNumber(),keyword,message,error);
+                                test.runManagerEntry().sourceRowNumber(),keyword,message);
                     }
                     steps.add(new FrameworkExecutionEngine.Step(executionId,test.runManagerEntry().testScenario(),testCase,
                             keyword,status,stepStart,Instant.now(),attempt,browser,mode,worker,message,trace,screenshot));
@@ -73,6 +76,9 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
                         break;
                     }
                 }
+                if (drivers.isGridExecution(test.runManagerEntry()) && raw instanceof HasDownloads downloads) {
+                    retrieveRemoteDownloads(downloads, download);
+                }
             }
         } catch(Exception|AssertionError error) {
             Instant now=Instant.now(); String key="__driver_or_cleanup__";
@@ -80,10 +86,33 @@ public final class SeleniumAttemptRunner implements AttemptRunner {
             steps.add(new FrameworkExecutionEngine.Step(executionId,test.runManagerEntry().testScenario(),testCase,key,"FAIL",
                     now,now,attempt,browser,mode,worker,msg,trace,""));
             log.error("Test case '{}' at Run Manager Excel row {} could not complete: {}",testCase,
-                    test.runManagerEntry().sourceRowNumber(),msg,error);
+                    test.runManagerEntry().sourceRowNumber(),msg);
         }
+        if (raw != null) activeDrivers.remove(Thread.currentThread(), raw);
         boolean passed=steps.stream().noneMatch(s->s.status().equals("FAIL"));
         return new FrameworkExecutionEngine.AttemptResult(attempt,passed,started,Instant.now(),browser,mode,worker,session,List.copyOf(steps));
+    }
+
+    private void retrieveRemoteDownloads(HasDownloads downloads, Path directory) throws java.io.IOException {
+        Files.createDirectories(directory);
+        for (String name : downloads.getDownloadableFiles()) {
+            String baseName=Path.of(name).getFileName().toString();
+            if (!name.equals(baseName) || !baseName.equals(safe(baseName)))
+                throw new java.io.IOException("Unsafe remote download filename returned by Grid");
+            Path destination=directory.resolve(baseName).normalize();
+            if (!destination.startsWith(directory.normalize())) throw new java.io.IOException("Unsafe remote download filename returned by Grid");
+            downloads.downloadFile(name,directory);
+            if (!Files.isRegularFile(destination)) throw new java.io.IOException("Grid download did not produce the expected file");
+        }
+        downloads.deleteDownloadableFiles();
+    }
+
+    @Override public void cancelActive() {
+        activeDrivers.forEach((thread, driver) -> {
+            try { driver.quit(); }
+            catch (RuntimeException e) { log.warn("Failed to close browser session for worker {} during cancellation: {}", thread.getName(), safeMessage(e)); }
+        });
+        activeDrivers.clear();
     }
 
     private String capture(WebDriver driver,String testCase,GeneralDataRecord data,String keyword,boolean failed,Path dir,Path root) {

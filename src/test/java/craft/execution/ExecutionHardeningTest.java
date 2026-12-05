@@ -23,6 +23,28 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExecutionHardeningTest {
+    @Test void reportsKeepRunManagerInstanceAndDataSubIterationScopedToTheirRow(@TempDir Path root)throws Exception{
+        Settings settings=settings(root,"ExcelReport=True\n");
+        var base=test("AUDIT_CASE",7);
+        var entry=RunManagerEntry.builder().sourceRowNumber(8).testScenario("DEMO").testCase("AUDIT_CASE")
+                .testInstance("opaque-instance-42").execute(true,"Yes").build();
+        var record=new GeneralDataRecord(9,"AUDIT_CASE","3",OptionalInt.of(3),"5",OptionalInt.of(5),Map.of("URL","file:///demo.html"));
+        var selected=new ResolvedTestCaseData(entry,base.dataSheetPath(),List.of(record),List.of("pass"),List.of());
+        AttemptRunner runner=(t,d,a,id,dir)->{Instant now=Instant.now();var step=new FrameworkExecutionEngine.Step(id,"DEMO","AUDIT_CASE","pass","PASS",now,now,a,"fake","LOCAL",Thread.currentThread().getName(),"","","");return new FrameworkExecutionEngine.AttemptResult(a,true,now,now,"fake","LOCAL",Thread.currentThread().getName(),"session",List.of(step));};
+        var summary=new FrameworkExecutionEngine(root,settings,runner).execute(List.of(selected));
+        String html=Files.readString(summary.reportDirectory().resolve("craft-report.html"));
+        assertTrue(html.contains("opaque-instance-42"));assertTrue(html.contains("<td>5</td>"));
+        assertTrue(Files.isRegularFile(summary.reportDirectory().resolve("execution-metadata.properties")));
+        assertTrue(Files.readString(summary.reportDirectory().resolve("execution.log")).contains("row=8"));
+        try(var wb=org.apache.poi.ss.usermodel.WorkbookFactory.create(summary.reportDirectory().resolve("craft-report.xlsx").toFile())){
+            var scenarios=wb.getSheet("Scenarios");assertEquals("TestInstance",scenarios.getRow(0).getCell(3).getStringCellValue());
+            assertEquals("opaque-instance-42",scenarios.getRow(1).getCell(3).getStringCellValue());
+            assertEquals("5",scenarios.getRow(1).getCell(5).getStringCellValue());
+            var keywords=wb.getSheet("Keywords");assertEquals("RunManagerRow",keywords.getRow(0).getCell(1).getStringCellValue());
+            assertEquals("8",keywords.getRow(1).getCell(1).getStringCellValue());
+        }
+    }
+
     @Test void parallelIterationsUseIndependentWorkersAndUniqueReportArtifacts(@TempDir Path root)throws Exception{
         Settings settings=settings(root,"ParallelExecution=True\nNumberOfThreads=3\nRetryAttempts=0\nExcelReport=True\n");
         AtomicInteger active=new AtomicInteger(),max=new AtomicInteger();CountDownLatch barrier=new CountDownLatch(3);

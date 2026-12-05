@@ -22,6 +22,29 @@ class CraftDataTableTest {
     private static final Path WORKSPACE_DATASHEET =
             Path.of("DataSheet", "REGNALL.xlsx").toAbsolutePath().normalize();
 
+    @Test void rejectsDuplicateBusinessFlowIdsAndNumericKeywordSuffixes(@TempDir Path dir) throws Exception {
+        Path duplicate = dir.resolve("duplicate.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet flow=wb.createSheet("Business_Flow"); Row h=flow.createRow(0);
+            h.createCell(0).setCellValue("TC_ID");h.createCell(1).setCellValue("Keyword_1");
+            flow.createRow(1).createCell(0).setCellValue("TC_DUP");flow.createRow(2).createCell(0).setCellValue("TC_DUP");
+            try(OutputStream out=Files.newOutputStream(duplicate)){wb.write(out);}
+        }
+        try(CraftDataTable table=new CraftDataTable(duplicate)){
+            DataTableException error=assertThrows(DataTableException.class,()->table.getKeywords("TC_DUP"));
+            assertTrue(error.getMessage().contains("rows 2, 3"));
+        }
+        Path suffix=dir.resolve("suffix.xlsx");
+        try(Workbook wb=new XSSFWorkbook()){
+            Sheet flow=wb.createSheet("Business_Flow");Row h=flow.createRow(0);h.createCell(0).setCellValue("TC_ID");h.createCell(1).setCellValue("Keyword_1");h.createCell(2).setCellValue("Keyword_01");
+            try(OutputStream out=Files.newOutputStream(suffix)){wb.write(out);}
+        }
+        try(CraftDataTable table=new CraftDataTable(suffix)){
+            DataTableException error=assertThrows(DataTableException.class,table::getKeywordColumns);
+            assertTrue(error.getMessage().contains("Duplicate Keyword_N suffix 1"));
+        }
+    }
+
     @Test
     void readsReferenceRegnallWorkbookWithoutModifyingFile() throws IOException {
         byte[] beforeBytes = Files.readAllBytes(WORKSPACE_DATASHEET);

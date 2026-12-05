@@ -38,6 +38,12 @@ public final class Settings {
      * Values for these keys are never written to logs or {@code toString()} representations.
      */
     private static final Map<String, List<String>> SENSITIVE_ENV_OVERRIDES;
+    private static final Map<String, List<String>> ENV_OVERRIDES = Map.of(
+            "Headless", List.of("CRAFT_HEADLESS"),
+            "DefaultBrowser", List.of("CRAFT_DEFAULT_BROWSER"),
+            "DefaultExecutionMode", List.of("CRAFT_DEFAULT_EXECUTION_MODE"),
+            "GridExecution", List.of("CRAFT_GRID_EXECUTION"),
+            "RemoteUrl", List.of("CRAFT_REMOTE_URL"));
     private static final Set<String> SENSITIVE_KEYS;
 
     static {
@@ -170,6 +176,7 @@ public final class Settings {
     public Optional<String> getOptionalString(String key) {
         Objects.requireNonNull(key, "Property key must not be null");
         List<String> envCandidates = SENSITIVE_ENV_OVERRIDES.get(key);
+        if (envCandidates == null) envCandidates = ENV_OVERRIDES.get(key);
         if (envCandidates != null) {
             for (String envVar : envCandidates) {
                 String envVal = envLookup.apply(envVar);
@@ -295,6 +302,8 @@ public final class Settings {
 
         // Validate optional numeric/boolean settings only if they are present so typos fail early
         validateOptionalPositiveInt("NumberOfThreads", errors);
+        validateOptionalPositiveInt("GridConnectTimeout", errors);
+        validateOptionalPositiveInt("GridReadTimeout", errors);
         validateOptionalNonNegativeInt("FailedCount", errors);
         try {
             OptionalInt retries=getOptionalInt("RetryAttempts");

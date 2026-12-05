@@ -33,7 +33,7 @@ public final class DataSheetLogWriter {
                 Row header=sheet.getRow(0);
                 if(header==null)throw new DataTableException("Cannot write DataSheet Log: header row is missing from '"+dst+"'");
                 Map<String,Integer> cols=new HashMap<>();DataFormatter fmt=new DataFormatter();
-                for(int i=0;i<header.getLastCellNum();i++){var cell=header.getCell(i);if(cell!=null)cols.put(fmt.formatCellValue(cell),i);}
+                for(int i=0;i<header.getLastCellNum();i++){var cell=header.getCell(i);if(cell!=null){String name=fmt.formatCellValue(cell);if(!name.isBlank()&&cols.putIfAbsent(name,i)!=null)throw new DataTableException("Cannot write DataSheet Log: duplicate header '"+name+"' at worksheet 'Log', Excel row 1, workbook '"+dst+"'");}}
                 for(String name:List.of("TestCase_Name","Keyword","Description"))
                     if(!cols.containsKey(name))throw new DataTableException("Cannot write DataSheet Log: required header '"+name+"' missing in '"+dst+"'");
                 int rowIndex=Math.max(sheet.getLastRowNum()+1,1);

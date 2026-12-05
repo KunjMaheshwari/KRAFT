@@ -446,6 +446,11 @@ public final class CraftDataTable implements AutoCloseable {
         if (matchingRows.isEmpty()) {
             return Optional.empty();
         }
+        if (matchingRows.size() > 1) {
+            throw new DataTableException("Duplicate TC_ID '" + tcId + "' in worksheet '" + BUSINESS_FLOW_SHEET
+                    + "' of workbook '" + workbookPath + "' at Excel rows "
+                    + matchingRows.stream().map(r -> Integer.toString(r.excelRowNumber())).collect(java.util.stream.Collectors.joining(", ")));
+        }
 
         List<String> keywords = new ArrayList<>();
         for (IndexedRow row : matchingRows) {
@@ -485,11 +490,15 @@ public final class CraftDataTable implements AutoCloseable {
                         + table.name() + "' of workbook '" + workbookPath
                         + "'. Expected format 'Keyword_<positive integer>'.");
             }
-            int index = Integer.parseInt(matcher.group(1));
+            int index;
+            try { index = Integer.parseInt(matcher.group(1)); }
+            catch (NumberFormatException e) { throw new DataTableException("Keyword column index overflows integer in worksheet '" + table.name() + "' of workbook '" + workbookPath + "' (header '" + header + "')", e); }
             if (index < 1) {
                 throw new DataTableException("Keyword column index must be >= 1 in worksheet '"
                         + table.name() + "' (found '" + header + "')");
             }
+            if (discovered.stream().anyMatch(column -> column.sequenceNumber() == index))
+                throw new DataTableException("Duplicate Keyword_N suffix " + index + " in worksheet '" + table.name() + "' of workbook '" + workbookPath + "' (header '" + header + "')");
             discovered.add(new KeywordColumn(index, header));
         }
         if (discovered.isEmpty()) {

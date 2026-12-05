@@ -170,6 +170,21 @@ class SettingsTest {
         assertTrue(almStr.contains("[REDACTED]"));
     }
 
+    @Test void supportsCiOverridesForBrowserAndGridConfiguration() {
+        Properties props=minimalValidProperties();
+        props.setProperty("GridExecution","False");
+        Map<String,String> env=Map.of("CRAFT_HEADLESS","true","CRAFT_DEFAULT_BROWSER","Firefox",
+                "CRAFT_DEFAULT_EXECUTION_MODE","GRID","CRAFT_GRID_EXECUTION","true",
+                "CRAFT_REMOTE_URL","http://grid.example:4444");
+        Settings settings=Settings.fromProperties(props,env::get);
+        settings.validate();
+        assertTrue(settings.browser().headless());
+        assertEquals("Firefox",settings.browser().defaultBrowser());
+        assertEquals("GRID",settings.execution().defaultExecutionMode());
+        assertTrue(settings.remoteGrid().gridExecution());
+        assertEquals("http://grid.example:4444",settings.remoteGrid().remoteUrl().orElseThrow());
+    }
+
     @Test
     void validatesMandatoryPropertiesAndConditionalIntegrations(@TempDir Path tempDir) throws IOException {
         Path file = tempDir.resolve("Global Settings.properties");

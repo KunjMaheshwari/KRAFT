@@ -10,4 +10,7 @@ import java.nio.file.Path;
 public interface AttemptRunner {
     FrameworkExecutionEngine.AttemptResult run(ResolvedTestCaseData test, GeneralDataRecord data,
             int attempt, String executionId, Path artifactDirectory);
+
+    /** Requests best-effort shutdown of sessions owned by active workers. */
+    default void cancelActive() { }
 }

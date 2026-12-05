@@ -24,7 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.Callable;
+import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -64,6 +64,7 @@ public final class FrameworkExecutionEngine {
         Summary summary=new Summary(id,tests.size(),work.size(),passed,failed,skipped,started,ended,Duration.between(started,ended),
                 List.copyOf(iterations),steps,reportDir);
         writeReports(summary);
+        writeRunArtifacts(summary);
         this.integrations.publishEnabled(settings,summary);
         log.info("Execution {} complete: selected scenarios={}, iterations={}, passed={}, failed={}, skipped={}, duration={}ms; report={}",
                 id,summary.scenarios(),summary.iterations(),passed,failed,skipped,summary.duration().toMillis(),reportDir);
@@ -79,7 +80,7 @@ public final class FrameworkExecutionEngine {
             for(WorkItem item:work)futures.add(pool.submit(()->runIteration(item,id,reportDir)));
             List<IterationResult> results=new ArrayList<>();
             for(int i=0;i<futures.size();i++)try{results.add(futures.get(i).get());}
-            catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Interrupted while waiting for CRAFT execution workers",e);}
+            catch(InterruptedException e){futures.forEach(f->f.cancel(true));attemptRunner.cancelActive();Thread.currentThread().interrupt();throw new IllegalStateException("Interrupted while waiting for CRAFT execution workers",e);}
             catch(ExecutionException e){
                 Throwable cause=e.getCause();
                 if(cause instanceof VirtualMachineError fatal)throw fatal;
@@ -90,8 +91,8 @@ public final class FrameworkExecutionEngine {
             return List.copyOf(results);
         }finally{
             pool.shutdown();
-            try{if(!pool.awaitTermination(60,TimeUnit.SECONDS)){pool.shutdownNow();if(!pool.awaitTermination(30,TimeUnit.SECONDS))log.error("CRAFT execution workers did not terminate after cancellation");}}
-            catch(InterruptedException e){pool.shutdownNow();Thread.currentThread().interrupt();}
+            try{if(!pool.awaitTermination(60,TimeUnit.SECONDS)){pool.shutdownNow();attemptRunner.cancelActive();if(!pool.awaitTermination(30,TimeUnit.SECONDS))log.error("CRAFT execution workers did not terminate after cancellation");}}
+            catch(InterruptedException e){pool.shutdownNow();attemptRunner.cancelActive();Thread.currentThread().interrupt();}
         }
     }
 
@@ -110,8 +111,8 @@ public final class FrameworkExecutionEngine {
         }
         String status=attempts.get(attempts.size()-1).passed()?"PASS":"FAIL";
         IterationResult result=new IterationResult(item.test().runManagerEntry().testScenario(),item.test().runManagerEntry().testCase(),
-                item.test().runManagerEntry().sourceRowNumber(),item.data().rawIteration(),status,started,Instant.now(),
-                attempts.size(),List.copyOf(attempts),"");
+                item.test().runManagerEntry().sourceRowNumber(),item.test().runManagerEntry().testInstance().orElse(""),item.data().rawIteration(),
+                item.data().rawSubIteration(),status,started,Instant.now(),attempts.size(),List.copyOf(attempts),"");
         if(settings.getBoolean("WriteDataSheetLog",false))return writeIterationLog(item,id,reportDir,result);
         return result;
     }
@@ -124,12 +125,12 @@ public final class FrameworkExecutionEngine {
             String filename=item.test().dataSheetPath().getFileName().toString();int dot=filename.lastIndexOf('.');String suffix=dot<0?".xlsx":filename.substring(dot);
             Path dest=reportDir.resolve("datasheets").resolve(safe(result.scenario())).resolve(safe(result.testCase())+"-row"+result.runManagerRow()+"-data-row"+item.data().sourceRowNumber()+"-iteration"+safe(result.iteration())+suffix);
             new DataSheetLogWriter().writeCopy(item.test().dataSheetPath(),dest,rows);
-            return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.iteration(),result.status(),result.startedAt(),result.endedAt(),result.attemptCount(),result.attempts(),reportDir.relativize(dest).toString().replace('\\','/'));
+            return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.testInstance(),result.iteration(),result.subIteration(),result.status(),result.startedAt(),result.endedAt(),result.attemptCount(),result.attempts(),reportDir.relativize(dest).toString().replace('\\','/'));
         }catch(RuntimeException e){log.error("DataSheet Log persistence failed for '{}' at Run Manager row {}",result.testCase(),result.runManagerRow(),e);
             List<AttemptResult> updated=new ArrayList<>(result.attempts());AttemptResult last=updated.remove(updated.size()-1);Instant now=Instant.now();
             Step failure=new Step(id,result.scenario(),result.testCase(),"__datasheet_log__","FAIL",now,now,last.number(),last.browser(),last.executionMode(),last.worker(),e.getMessage()==null?e.getClass().getSimpleName():e.getMessage(),stack(e),"");
             List<Step> steps=new ArrayList<>(last.steps());steps.add(failure);updated.add(new AttemptResult(last.number(),false,last.startedAt(),now,last.browser(),last.executionMode(),last.worker(),last.sessionId(),steps));
-            return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.iteration(),"FAIL",result.startedAt(),now,result.attemptCount(),updated,"");}
+            return new IterationResult(result.scenario(),result.testCase(),result.runManagerRow(),result.testInstance(),result.iteration(),result.subIteration(),"FAIL",result.startedAt(),now,result.attemptCount(),updated,"");}
     }
 
     private IterationResult infrastructureFailure(WorkItem item,String id,Throwable cause){
@@ -139,7 +140,7 @@ public final class FrameworkExecutionEngine {
                 Thread.currentThread().getName(),message,cause==null?"":stack(cause),"");
         AttemptResult attempt=new AttemptResult(1,false,now,now,step.browser(),step.executionMode(),step.worker(),"",List.of(step));
         return new IterationResult(item.test().runManagerEntry().testScenario(),item.test().runManagerEntry().testCase(),item.test().runManagerEntry().sourceRowNumber(),
-                item.data().rawIteration(),"FAIL",now,now,1,List.of(attempt),"");
+                item.test().runManagerEntry().testInstance().orElse(""),item.data().rawIteration(),item.data().rawSubIteration(),"FAIL",now,now,1,List.of(attempt),"");
     }
 
     private List<GeneralDataRecord> selectIterations(ResolvedTestCaseData test){
@@ -147,7 +148,7 @@ public final class FrameworkExecutionEngine {
         return switch(mode){
             case "RUN_ALL_ITERATIONS"->all;
             case "RUN_ONE_ITERATION_ONLY"->all.stream().limit(1).toList();
-            case "RUN_RANGE_OF_ITERATIONS"->{int end=test.runManagerEntry().endIteration().orElse(Integer.MAX_VALUE);yield all.stream().filter(r->r.iteration().isEmpty()||r.iteration().getAsInt()<=end).toList();}
+            case "RUN_RANGE_OF_ITERATIONS"->{int end=test.runManagerEntry().endIteration().orElse(Integer.MAX_VALUE);for(var row:all)if(row.iteration().isEmpty())throw new RunManagerException("RUN_RANGE_OF_ITERATIONS requires a numeric Iteration at General_Data Excel row "+row.sourceRowNumber()+" for TestCase '"+test.runManagerEntry().testCase()+"' (Run Manager Excel row "+test.runManagerEntry().sourceRowNumber()+")");yield all.stream().filter(r->r.iteration().getAsInt()<=end).toList();}
             default->throw new RunManagerException("Unsupported IterationMode '"+mode+"' at Run Manager Excel row "+test.runManagerEntry().sourceRowNumber());
         };
     }
@@ -157,21 +158,47 @@ public final class FrameworkExecutionEngine {
         if(settings.reporting().excelReport())writeExcel(s,s.reportDirectory().resolve("craft-report.xlsx"));
     }catch(IOException e){throw new IllegalStateException("Failed to persist execution report '"+s.reportDirectory()+"'",e);}}
 
+    private void writeRunArtifacts(Summary s){
+        Properties metadata=new Properties();metadata.setProperty("executionId",s.executionId());metadata.setProperty("startedAt",s.startedAt().toString());
+        metadata.setProperty("endedAt",s.endedAt().toString());metadata.setProperty("durationMillis",Long.toString(s.duration().toMillis()));
+        metadata.setProperty("testCases",Integer.toString(s.testCases()));metadata.setProperty("iterations",Integer.toString(s.iterations()));
+        metadata.setProperty("passed",Integer.toString(s.passed()));metadata.setProperty("failed",Integer.toString(s.failed()));
+        metadata.setProperty("skippedKeywordSteps",Integer.toString(s.skipped()));metadata.setProperty("retriedIterations",Integer.toString(s.retried()));
+        metadata.setProperty("executionEnvironment",settings.execution().executionEnvironment().orElse("unspecified"));
+        StringBuilder events=new StringBuilder("CRAFT execution ").append(s.executionId()).append('\n').append("Started: ").append(s.startedAt()).append(" Ended: ").append(s.endedAt()).append('\n');
+        int n=0;
+        for(IterationResult iteration:s.iterationResults()){
+            String prefix="iteration."+(++n)+".";
+            metadata.setProperty(prefix+"scenario",iteration.scenario());metadata.setProperty(prefix+"testCase",iteration.testCase());
+            metadata.setProperty(prefix+"runManagerRow",Integer.toString(iteration.runManagerRow()));metadata.setProperty(prefix+"testInstance",iteration.testInstance());
+            metadata.setProperty(prefix+"iteration",iteration.iteration());metadata.setProperty(prefix+"subIteration",iteration.subIteration());
+            metadata.setProperty(prefix+"status",iteration.status());metadata.setProperty(prefix+"attemptCount",Integer.toString(iteration.attemptCount()));
+            AttemptResult last=iteration.attempts().get(iteration.attempts().size()-1);metadata.setProperty(prefix+"browser",last.browser());metadata.setProperty(prefix+"executionMode",last.executionMode());
+            events.append("row=").append(iteration.runManagerRow()).append(" test=").append(iteration.scenario()).append('/').append(iteration.testCase())
+                    .append(" instance=").append(iteration.testInstance()).append(" iteration=").append(iteration.iteration()).append('/').append(iteration.subIteration())
+                    .append(" status=").append(iteration.status()).append(" attempts=").append(iteration.attemptCount()).append('\n');
+            for(AttemptResult attempt:iteration.attempts())for(Step step:attempt.steps())events.append("  attempt=").append(attempt.number()).append(" keyword=").append(step.keyword()).append(" status=").append(step.status()).append('\n');
+        }
+        try{Files.createDirectories(s.reportDirectory());try(OutputStream out=Files.newOutputStream(s.reportDirectory().resolve("execution-metadata.properties"))){metadata.store(out,"CRAFT execution metadata");}
+            Files.writeString(s.reportDirectory().resolve("execution.log"),events.toString(),StandardCharsets.UTF_8);}
+        catch(IOException e){throw new IllegalStateException("Failed to persist execution metadata under '"+s.reportDirectory()+"'",e);}
+    }
+
     private String html(Summary s){StringBuilder b=new StringBuilder("<!doctype html><meta charset='utf-8'><title>CRAFT execution report</title><style>body{font:15px system-ui;margin:2rem;color:#17202a}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{padding:.5rem;border:1px solid #ccd1d1;text-align:left;vertical-align:top}.PASS{color:#196f3d}.FAIL{color:#922b21}.SKIP{color:#7d6608}pre{white-space:pre-wrap;max-width:70rem}</style><h1>CRAFT execution report</h1>");
-        b.append("<p>Execution ID: ").append(escape(s.executionId())).append("</p><p>Started: ").append(s.startedAt()).append(" · Ended: ").append(s.endedAt()).append(" · Scenarios: ").append(s.scenarios()).append(" · Iterations: ").append(s.iterations()).append(" · Passed: ").append(s.passed()).append(" · Failed: ").append(s.failed()).append(" · Skipped steps: ").append(s.skipped()).append(" · Duration: ").append(s.duration().toMillis()).append(" ms</p><h2>Scenario and test case results</h2><table><tr><th>Scenario</th><th>Test case</th><th>Row</th><th>Iteration</th><th>Status</th><th>Attempts</th><th>Browser / mode</th><th>Worker</th></tr>");
-        for(IterationResult i:s.iterationResults()){AttemptResult last=i.attempts().get(i.attempts().size()-1);b.append("<tr><td>").append(escape(i.scenario())).append("</td><td>").append(escape(i.testCase())).append("</td><td>").append(i.runManagerRow()).append("</td><td>").append(escape(i.iteration())).append("</td><td class='").append(i.status()).append("'>").append(i.status()).append("</td><td>").append(i.attemptCount()).append("</td><td>").append(escape(last.browser()+" / "+last.executionMode())).append("</td><td>").append(escape(last.worker())).append("</td></tr>");}
-        b.append("</table><h2>Keyword execution and retry history</h2><table><tr><th>Test case</th><th>Attempt</th><th>Keyword</th><th>Status</th><th>Started</th><th>Ended</th><th>Duration</th><th>Screenshot</th><th>Failure details</th></tr>");
-        for(IterationResult i:s.iterationResults())for(AttemptResult a:i.attempts())for(Step x:a.steps()){b.append("<tr><td>").append(escape(x.testCase())).append("</td><td>").append(x.attempt()).append("</td><td>").append(escape(x.keyword())).append("</td><td class='").append(x.status()).append("'>").append(x.status()).append("</td><td>").append(x.startedAt()).append("</td><td>").append(x.endedAt()).append("</td><td>").append(Duration.between(x.startedAt(),x.endedAt()).toMillis()).append(" ms</td><td>");if(!x.screenshot().isBlank())b.append("<a href='").append(escape(x.screenshot())).append("'>open</a>");b.append("</td><td>").append(escape(x.message()));if(!x.stackTrace().isBlank())b.append("<details><summary>Stack trace</summary><pre>").append(escape(x.stackTrace())).append("</pre></details>");b.append("</td></tr>");}
+        b.append("<p>Execution ID: ").append(escape(s.executionId())).append("</p><p>Started: ").append(s.startedAt()).append(" · Ended: ").append(s.endedAt()).append(" · Test cases: ").append(s.testCases()).append(" · Iterations: ").append(s.iterations()).append(" · Passed: ").append(s.passed()).append(" · Failed: ").append(s.failed()).append(" · Skipped keyword steps: ").append(s.skipped()).append(" · Retried iterations: ").append(s.retried()).append(" · Environment: ").append(escape(settings.execution().executionEnvironment().orElse("unspecified"))).append(" · Duration: ").append(s.duration().toMillis()).append(" ms</p><h2>Scenario and test case results</h2><table><tr><th>Scenario</th><th>Test case</th><th>Run Manager row</th><th>Test instance</th><th>Iteration</th><th>Sub-iteration</th><th>Status</th><th>Attempts</th><th>Browser / mode</th><th>Environment</th><th>Worker</th></tr>");
+        for(IterationResult i:s.iterationResults()){AttemptResult last=i.attempts().get(i.attempts().size()-1);b.append("<tr><td>").append(escape(i.scenario())).append("</td><td>").append(escape(i.testCase())).append("</td><td>").append(i.runManagerRow()).append("</td><td>").append(escape(i.testInstance())).append("</td><td>").append(escape(i.iteration())).append("</td><td>").append(escape(i.subIteration())).append("</td><td class='").append(i.status()).append("'>").append(i.status()).append("</td><td>").append(i.attemptCount()).append("</td><td>").append(escape(last.browser()+" / "+last.executionMode())).append("</td><td>").append(escape(settings.execution().executionEnvironment().orElse("unspecified"))).append("</td><td>").append(escape(last.worker())).append("</td></tr>");}
+        b.append("</table><h2>Keyword execution and retry history</h2><table><tr><th>Scenario / Run Manager row</th><th>Test case / instance</th><th>Iteration / sub-iteration</th><th>Attempt</th><th>Keyword</th><th>Status</th><th>Started</th><th>Ended</th><th>Duration</th><th>Screenshot</th><th>Failure details</th></tr>");
+        for(IterationResult i:s.iterationResults())for(AttemptResult a:i.attempts())for(Step x:a.steps()){b.append("<tr><td>").append(escape(i.scenario())).append(" / ").append(i.runManagerRow()).append("</td><td>").append(escape(x.testCase()+" / "+i.testInstance())).append("</td><td>").append(escape(i.iteration()+" / "+i.subIteration())).append("</td><td>").append(x.attempt()).append("</td><td>").append(escape(x.keyword())).append("</td><td class='").append(x.status()).append("'>").append(x.status()).append("</td><td>").append(x.startedAt()).append("</td><td>").append(x.endedAt()).append("</td><td>").append(Duration.between(x.startedAt(),x.endedAt()).toMillis()).append(" ms</td><td>");if(!x.screenshot().isBlank())b.append("<a href='").append(escape(x.screenshot())).append("'>open</a>");b.append("</td><td>").append(escape(x.message()));if(!x.stackTrace().isBlank())b.append("<details><summary>Stack trace</summary><pre>").append(escape(x.stackTrace())).append("</pre></details>");b.append("</td></tr>");}
         return b.append("</table>").toString();}
 
     private void writeExcel(Summary s,Path path)throws IOException{try(XSSFWorkbook wb=new XSSFWorkbook()){
-        var summary=wb.createSheet("Summary");writeRow(summary,0,new String[]{"ExecutionId","StartedAt","EndedAt","Scenarios","Iterations","Passed","Failed","SkippedSteps","DurationMs"});
-        writeRow(summary,1,new String[]{s.executionId(),s.startedAt().toString(),s.endedAt().toString(),""+s.scenarios(),""+s.iterations(),""+s.passed(),""+s.failed(),""+s.skipped(),""+s.duration().toMillis()});
-        var scenarios=wb.createSheet("Scenarios");writeRow(scenarios,0,new String[]{"Scenario","TestCase","RunManagerRow","Iteration","Status","AttemptCount","StartedAt","EndedAt","Browser","ExecutionMode","Worker","DataSheetLogCopy"});
-        var keywords=wb.createSheet("Keywords");writeRow(keywords,0,new String[]{"Scenario","TestCase","Attempt","Keyword","Status","StartedAt","EndedAt","DurationMs","Browser","ExecutionMode","Worker","Screenshot","FailureMessage","StackTrace"});
+        var summary=wb.createSheet("Summary");writeRow(summary,0,new String[]{"ExecutionId","StartedAt","EndedAt","TestCases","Iterations","Passed","Failed","SkippedKeywordSteps","RetriedIterations","ExecutionEnvironment","DurationMs"});
+        writeRow(summary,1,new String[]{s.executionId(),s.startedAt().toString(),s.endedAt().toString(),""+s.testCases(),""+s.iterations(),""+s.passed(),""+s.failed(),""+s.skipped(),""+s.retried(),settings.execution().executionEnvironment().orElse("unspecified"),""+s.duration().toMillis()});
+        var scenarios=wb.createSheet("Scenarios");writeRow(scenarios,0,new String[]{"Scenario","TestCase","RunManagerRow","TestInstance","Iteration","SubIteration","Status","AttemptCount","StartedAt","EndedAt","Browser","ExecutionMode","Worker","DataSheetLogCopy"});
+        var keywords=wb.createSheet("Keywords");writeRow(keywords,0,new String[]{"Scenario","RunManagerRow","TestCase","TestInstance","Iteration","SubIteration","Attempt","Keyword","Status","StartedAt","EndedAt","DurationMs","Browser","ExecutionMode","Worker","Screenshot","FailureMessage","StackTrace"});
         var failures=wb.createSheet("Failures");writeRow(failures,0,new String[]{"Scenario","TestCase","Attempt","Keyword","FailureMessage","StackTrace","Screenshot"});int sr=1,kr=1,fr=1;
-        for(IterationResult i:s.iterationResults()){AttemptResult last=i.attempts().get(i.attempts().size()-1);writeRow(scenarios,sr++,new String[]{i.scenario(),i.testCase(),""+i.runManagerRow(),i.iteration(),i.status(),""+i.attemptCount(),i.startedAt().toString(),i.endedAt().toString(),last.browser(),last.executionMode(),last.worker(),i.logCopy()});
-            for(AttemptResult a:i.attempts())for(Step x:a.steps()){writeRow(keywords,kr++,new String[]{x.scenario(),x.testCase(),""+x.attempt(),x.keyword(),x.status(),x.startedAt().toString(),x.endedAt().toString(),""+Duration.between(x.startedAt(),x.endedAt()).toMillis(),x.browser(),x.executionMode(),x.worker(),x.screenshot(),x.message(),x.stackTrace()});if(x.status().equals("FAIL"))writeRow(failures,fr++,new String[]{x.scenario(),x.testCase(),""+x.attempt(),x.keyword(),x.message(),x.stackTrace(),x.screenshot()});}}
+        for(IterationResult i:s.iterationResults()){AttemptResult last=i.attempts().get(i.attempts().size()-1);writeRow(scenarios,sr++,new String[]{i.scenario(),i.testCase(),""+i.runManagerRow(),i.testInstance(),i.iteration(),i.subIteration(),i.status(),""+i.attemptCount(),i.startedAt().toString(),i.endedAt().toString(),last.browser(),last.executionMode(),last.worker(),i.logCopy()});
+            for(AttemptResult a:i.attempts())for(Step x:a.steps()){writeRow(keywords,kr++,new String[]{x.scenario(),""+i.runManagerRow(),x.testCase(),i.testInstance(),i.iteration(),i.subIteration(),""+x.attempt(),x.keyword(),x.status(),x.startedAt().toString(),x.endedAt().toString(),""+Duration.between(x.startedAt(),x.endedAt()).toMillis(),x.browser(),x.executionMode(),x.worker(),x.screenshot(),x.message(),x.stackTrace()});if(x.status().equals("FAIL"))writeRow(failures,fr++,new String[]{x.scenario(),x.testCase(),""+x.attempt(),x.keyword(),x.message(),x.stackTrace(),x.screenshot()});}}
         try(OutputStream out=Files.newOutputStream(path)){wb.write(out);}
     }}
 
@@ -186,10 +213,15 @@ public final class FrameworkExecutionEngine {
             int attempt,String browser,String executionMode,String worker,String message,String stackTrace,String screenshot){}
     public record AttemptResult(int number,boolean passed,Instant startedAt,Instant endedAt,String browser,String executionMode,
             String worker,String sessionId,List<Step> steps){public AttemptResult{steps=List.copyOf(steps);}}
-    public record IterationResult(String scenario,String testCase,int runManagerRow,String iteration,String status,Instant startedAt,
-            Instant endedAt,int attemptCount,List<AttemptResult> attempts,String logCopy){public IterationResult{attempts=List.copyOf(attempts);}}
+    public record IterationResult(String scenario,String testCase,int runManagerRow,String testInstance,String iteration,String subIteration,String status,Instant startedAt,
+            Instant endedAt,int attemptCount,List<AttemptResult> attempts,String logCopy){
+        public IterationResult{testInstance=Objects.requireNonNullElse(testInstance,"");subIteration=Objects.requireNonNullElse(subIteration,"");attempts=List.copyOf(attempts);}
+        public IterationResult(String scenario,String testCase,int runManagerRow,String iteration,String status,Instant startedAt,Instant endedAt,int attemptCount,List<AttemptResult> attempts,String logCopy){this(scenario,testCase,runManagerRow,"",iteration,"",status,startedAt,endedAt,attemptCount,attempts,logCopy);}
+    }
     public record Summary(String executionId,int scenarios,int iterations,int passed,int failed,int skipped,Instant startedAt,Instant endedAt,
             Duration duration,List<IterationResult> iterationResults,List<Step> steps,Path reportDirectory){
         public Summary{iterationResults=List.copyOf(iterationResults);steps=List.copyOf(steps);}
+        public int testCases(){return scenarios;}
+        public int retried(){return (int)iterationResults.stream().filter(i->i.attemptCount()>1).count();}
     }
 }

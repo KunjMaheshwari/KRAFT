@@ -12,5 +12,7 @@ Validation executed on 2026-12-05:
 | Reports | Passed; unique run IDs/directories, real Chrome screenshot files and HTML links, stack traces, and four Excel sheets checked |
 | Integration adapters | Passed; disabled, unregistered, successful, and isolated failure paths checked |
 | Existing browser E2E | Passed; all three Excel-driven Chrome demo scenarios |
+| Build and entry point | `mvn clean compile`, `mvn package -DskipTests`, and `mvn exec:java` passed |
+| Repository integrity | `git diff --check` passed; reference properties and workbooks showed no diff; no `chromedriver` process remained |
 
-The Maven package and entry-point commands are also recorded in the final delivery report. External enterprise endpoints and real application locators were not available for validation.
+External enterprise endpoints and real application locators were not available for validation.
