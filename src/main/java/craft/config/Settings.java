@@ -290,10 +290,17 @@ public final class Settings {
         requirePositiveInt("ObjectSyncTimeout", errors);
         requirePositiveInt("PageLoadTimeout", errors);
         requireNonBlank("RunConfiguration", errors);
+        String onError=getString("OnError","NEXT_ITERATION").toUpperCase(Locale.ROOT);
+        if(!Set.of("NEXT_ITERATION","CONTINUE").contains(onError))errors.add("Unsupported OnError policy '"+onError+"'. Supported policies: NEXT_ITERATION, CONTINUE");
 
         // Validate optional numeric/boolean settings only if they are present so typos fail early
         validateOptionalPositiveInt("NumberOfThreads", errors);
         validateOptionalNonNegativeInt("FailedCount", errors);
+        try {
+            OptionalInt retries=getOptionalInt("RetryAttempts");
+            if(retries.isPresent()&&retries.getAsInt()<0)errors.add("Property 'RetryAttempts' must be 0 or greater when specified (found "+retries.getAsInt()+")");
+            if(retries.isPresent()&&retries.getAsInt()>10)errors.add("Property 'RetryAttempts' must be 10 or less to prevent unbounded reruns (found "+retries.getAsInt()+")");
+        } catch(ConfigurationException e){errors.add(e.getMessage());}
         validateOptionalNonNegativeInt("LogLevel", errors);
 
         // Conditional Proxy validation (only when ProxyRequired=True)
@@ -345,6 +352,8 @@ public final class Settings {
         validateOptionalBoolean("Headless", errors);
         validateOptionalBoolean("IncognitoMode", errors);
         validateOptionalBoolean("BatchExecution", errors);
+        validateOptionalBoolean("ParallelExecution", errors);
+        validateOptionalBoolean("WriteDataSheetLog", errors);
         validateOptionalBoolean("DesktopScreenshot", errors);
         validateOptionalBoolean("MethodInclude", errors);
         validateOptionalBoolean("HtmlReport", errors);

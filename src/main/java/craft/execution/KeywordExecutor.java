@@ -1,37 +1,24 @@
 package craft.execution;
 
+import craft.business.Main;
 import craft.config.Settings;
 import org.openqa.selenium.WebDriver;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+
 import java.util.Map;
+import java.util.Objects;
 
-/** Keyword dispatcher. Add real application-specific implementations as evidence becomes available. */
+/** Controlled keyword registry backed by the Business Component layer. */
 public final class KeywordExecutor {
-    private static final Logger log = LoggerFactory.getLogger(KeywordExecutor.class);
-    private final WebDriver driver;
-    private final Settings settings;
-    public KeywordExecutor(WebDriver driver, Settings settings) { this.driver = driver; this.settings = settings; }
-
-    public void execute(String keyword, Map<String,String> testData) {
-        if (keyword == null || keyword.isBlank()) return;
-        log.info("Executing keyword: {}", keyword);
-        switch (keyword.trim()) {
-            case "invokeApplicationRegen" -> {
-                String url = value(testData, "URL", settings.get("ApplicationUrl", ""));
-                if (url.isBlank() || url.contains("example.invalid"))
-                    throw new IllegalStateException("Set ApplicationUrl in General_Data / Global Settings before running.");
-                driver.get(url);
-            }
-            case "verifyHomePageInfo" -> {
-                if (driver.getTitle() == null || driver.getTitle().isBlank())
-                    throw new AssertionError("Browser title is empty after navigation");
-            }
-            default -> throw new UnsupportedOperationException(
-                "Keyword '" + keyword + "' is present in the reference workbook but its original implementation/locator is not visible yet. Implement it in craft.business / craft.pages; no fake pass is reported.");
-        }
+    private final Main business;
+    public KeywordExecutor(WebDriver driver, Settings settings) {
+        this.business = new Main(Objects.requireNonNull(driver), Objects.requireNonNull(settings));
     }
-    private String value(Map<String,String> row, String key, String fallback) {
-        String v = row.get(key); return v == null || v.isBlank() ? fallback : v;
+    public void execute(String keyword, Map<String, String> testData) {
+        if (keyword == null || keyword.isBlank()) return;
+        try { business.execute(keyword.trim(), Map.copyOf(testData)); }
+        catch (RuntimeException | AssertionError e) {
+            String tc=testData.getOrDefault("TC_ID","unknown");
+            throw new KeywordExecutionException("Keyword '"+keyword.trim()+"' failed for TC_ID='"+tc+"'",e);
+        }
     }
 }

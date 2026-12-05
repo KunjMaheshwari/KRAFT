@@ -1,39 +1,31 @@
-# CRAFT Framework Replica — starter
+# CRAFT framework replica
 
-This is a **reconstructed starter**, not Cognizant's proprietary source code. The screenshots support the configuration keys and workbook sheet/column patterns documented below; original Java implementations, selectors, hidden workbook columns, formulas, and complete execution semantics were not supplied.
+This repository is a clean-room, Excel-driven Java/Selenium framework inspired by the supplied CRAFT evidence. It is not Cognizant proprietary source. Original EDMCS/LabWare implementations and selectors were not supplied, so those workflows remain explicit integration points.
 
-## Structure
+## Architecture
 
-- `src/main/java/craft/Allocator.java` — main entry point.
-- `craft/config` — reads `Global Settings.properties`.
-- `craft/data` — Apache POI workbook reader.
-- `craft/driver` — `WebDriverFactory` and `CraftDriver`.
-- `craft/execution` — Run Manager selection and keyword dispatch.
-- `Business Component/`, `Pages/` — compatibility folders for the requested visible project layout; Java source packages are kept under Maven's standard source tree.
-- `DataSheet/REGNALL.xlsx` — recreated workbook with `General_Data`, `Business_Flow`, and `Log`.
-- `Run Manager.xlsx` — recreated run-selection workbook.
-- `Test Data/`, `Files/`, `BrowserDrivers/` — external data, downloads, and optional local drivers.
+`Allocator` loads `Global Settings.properties`, reads the configured Run Manager worksheet, selects `Execute=Yes` rows, opens each `DataSheet/<TestScenario>.xlsx`, resolves iteration-scoped `General_Data`, reads ordered `Business_Flow` keywords and sends them through `FrameworkExecutionEngine` -> `KeywordExecutor` -> `Business Component/Main` -> `Pages` -> `CraftDriver` -> Selenium. Results are written to HTML and optionally Excel under the configured report directory. Reference workbook sheets and configuration keys are preserved.
 
 ## Run
 
-Requires JDK 17+ and Maven. Install a compatible Chrome browser. Selenium Manager can resolve the browser driver automatically; local driver paths are retained as settings for future compatibility.
+Requires JDK 17+, Maven, Chrome/Firefox/Edge for local browser runs (Selenium Manager can resolve drivers).
 
-1. Edit `Global Settings.properties` and set `ApplicationUrl`.
-2. Put test data in `DataSheet/REGNALL.xlsx`.
-3. Set `Execute` to `Yes` for the desired test in `Run Manager.xlsx`.
-4. Run `mvn clean compile exec:java`.
+```sh
+mvn clean test
+mvn package
+mvn exec:java
+```
 
-The sample workbook defaults to `Execute=No` to avoid accidentally launching tests against a real environment. Only `invokeApplicationRegen` and a basic title check are implemented. Other visible keywords deliberately fail as unsupported until their actual page locators and behavior are supplied. This prevents false-positive test results.
+The checked-in Run Manager rows remain `Execute=No`, so `mvn exec:java` validates and exits without opening a browser. The JUnit end-to-end suite creates isolated temporary Run Manager/DataSheet workbooks and runs three scenarios through the Allocator pipeline and a real local Chrome session. See [docs/EXECUTION_GUIDE.md](docs/EXECUTION_GUIDE.md).
 
-## Screenshot-derived workbook shape
+## Workbook contracts
 
-`REGNALL.xlsx` includes:
-- `General_Data`: `TC_ID`, `Iteration`, `SubIteration`, `URL`, `LabwareURL`, `Username`, `Password`.
-- `Business_Flow`: `TC_ID`, `Keyword_1` ... `Keyword_10` (extensible).
-- `Log`: `TestCase_Name`, `Keyword`, `Description`.
-
-`Run Manager.xlsx` includes the visible fields such as `TestScenario`, `TestCase`, `TestInstance`, `Description`, `Execute`, `IterationMode`, `EndIteration`, `ExecutionMode`, browser/platform/device fields, author/reviewer, rerun and iteration controls. The original workbook's full column set and validation rules should be confirmed against the actual workbook.
+The Run Manager sheet selected by `RunConfiguration` uses the observed headers, including `TestScenario`, `TestCase`, `Execute`, iteration, mode, browser, platform, rerun and custom fields. Scenario workbooks contain `General_Data` (`TC_ID`, `Iteration`, `SubIteration`, data columns), `Business_Flow` (`TC_ID`, `Keyword_1...Keyword_N`), and `Log` (`TestCase_Name`, `Keyword`, `Description`). Keyword columns are discovered by numeric suffix and executed left to right. External `#` references require a configured resolver; the default fails closed.
 
 ## Security
 
-Never commit real credentials. The screenshot exposed credential-like values; rotate them and use environment variables or a secrets manager. This replica intentionally leaves credential cells blank.
+Do not store production credentials in Excel or properties. `CRAFT_USERNAME`, `CRAFT_PASSWORD`, `CRAFT_DOMAIN`, `CRAFT_ALM_USER_ID`, and `CRAFT_ALM_USER_PASSWORD` override their corresponding sensitive settings. Logs redact sensitive values. The demo uses only fixture credentials (`demo` / `craft`).
+
+## Current limits
+
+Parallel runs are opt-in with `ParallelExecution=True` and `NumberOfThreads`; `RetryAttempts` sets bounded full-test retries. `DataReferenceFile` selects a properties provider (default `Test Data/references.properties`) for exact-cell `#key` values. `WriteDataSheetLog=True` writes a run-owned copy of each scenario workbook with execution rows appended to its original Log schema. Each run writes screenshots, downloads and reports to a unique directory under `TestNGReportPath`. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/PARALLEL_EXECUTION.md](docs/PARALLEL_EXECUTION.md), and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).

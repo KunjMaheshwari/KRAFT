@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CRAFT Demo</title>
+<style>body{font:16px system-ui;max-width:720px;margin:4rem auto;color:#17202a}nav{display:flex;gap:1rem}button{padding:.5rem 1rem}#status{color:#a93226}</style></head>
+<body><h1>CRAFT Demo Application</h1>
+<form id="login-form"><label>Username <input id="username" autocomplete="username"></label>
+<label>Password <input id="password" type="password" autocomplete="current-password"></label>
+<button id="login" type="submit">Sign in</button></form><p id="status" role="status"></p>
+<nav><button id="nav-home" type="button">Home</button><button id="nav-about" type="button">About</button><button id="nav-form" type="button">Form</button><button id="logout" type="button">Logout</button></nav>
+<main id="content">Home</main>
+<script>
+const status=document.querySelector('#status'), content=document.querySelector('#content');
+document.querySelector('#login-form').addEventListener('submit',e=>{e.preventDefault();const ok=document.querySelector('#username').value==='demo'&&document.querySelector('#password').value==='craft';status.textContent=ok?'Welcome, demo user':'Invalid credentials';status.style.color=ok?'#196f3d':'#a93226';});
+document.querySelector('#nav-home').onclick=()=>content.textContent='Home';
+document.querySelector('#nav-about').onclick=()=>content.textContent='CRAFT Demo 1.0';
+document.querySelector('#nav-form').onclick=()=>content.textContent='Form ready';
+document.querySelector('#logout').onclick=()=>{status.textContent='Signed out';};
+</script></body></html>

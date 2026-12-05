@@ -3,10 +3,11 @@ package craft.execution;
 import craft.config.Settings;
 import craft.data.CraftDataTable;
 import craft.data.DataReferenceResolver;
+import craft.data.CompositeDataReferenceResolver;
+import craft.data.PropertiesDataReferenceProvider;
 import craft.data.DataTableException;
 import craft.data.GeneralDataRecord;
 import craft.data.LogRecord;
-import craft.data.PendingDataReferenceResolver;
 import craft.execution.model.ResolvedTestCaseData;
 import craft.execution.model.RunManagerEntry;
 import org.slf4j.Logger;
@@ -36,7 +37,14 @@ public final class RunManagerExecutor {
     private final DataReferenceResolver dataReferenceResolver;
 
     public RunManagerExecutor(Path projectRoot, Settings settings) {
-        this(projectRoot, settings, new RunManagerReader(), new PendingDataReferenceResolver());
+        this(projectRoot, settings, new RunManagerReader(), defaultResolver(projectRoot, settings));
+    }
+
+    private static DataReferenceResolver defaultResolver(Path root, Settings settings) {
+        Path configured = settings.getOptionalString("DataReferenceFile")
+                .map(Path::of).orElse(Path.of("Test Data", "references.properties"));
+        if (!configured.isAbsolute()) configured = root.toAbsolutePath().normalize().resolve(configured);
+        return new CompositeDataReferenceResolver(List.of(new PropertiesDataReferenceProvider(configured)));
     }
 
     public RunManagerExecutor(
@@ -51,7 +59,7 @@ public final class RunManagerExecutor {
     }
 
     /**
-     * Executes Phase 2 Run Manager selection and datasheet resolution, logging orchestration output.
+     * Resolves selected Run Manager entries and scenario data. Browser execution is owned by {@link FrameworkExecutionEngine}.
      */
     public List<ResolvedTestCaseData> execute() {
         List<ResolvedTestCaseData> resolved = resolveSelectedTestCases();
@@ -59,7 +67,7 @@ public final class RunManagerExecutor {
             log.info("No test cases selected for execution (Execute=Yes) in RunConfiguration '{}'.",
                     settings.allocator().runConfiguration());
         } else {
-            log.info("Resolved {} selected test case(s) for RunConfiguration '{}'. Browser execution is deferred beyond Phase 2.",
+            log.info("Resolved {} selected test case(s) for RunConfiguration '{}'. Allocator can now execute the resolved workflows.",
                     resolved.size(), settings.allocator().runConfiguration());
         }
         return resolved;

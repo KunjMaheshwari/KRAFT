@@ -28,10 +28,10 @@ public interface DataReferenceResolver {
      * Determines whether {@code rawValue} begins with the configured reference {@code identifier}.
      */
     default boolean isReference(String rawValue, String identifier) {
-        if (rawValue == null || rawValue.isEmpty() || identifier == null || identifier.isEmpty()) {
+        if (rawValue == null || identifier == null || identifier.isEmpty()) {
             return false;
         }
-        return rawValue.startsWith(identifier) && rawValue.length() > identifier.length();
+        return rawValue.trim().startsWith(identifier);
     }
 
     /**
